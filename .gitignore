@@ -1,0 +1,13 @@
+/OpenLane-V1/
+/OpenLane-V2/
+/nuScenes/
+/KITScenes/
+/dataset-samples.js
+/node_modules/
+*.bin
+*.tar
+*.tar.gz
+*.zip
+*.onnx
+*.pth
+*.pt

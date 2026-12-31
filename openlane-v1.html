@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Khảo sát dataset HD Map</title>
+  <style>
+    [hidden] { display: none !important; }
+    body { margin: 32px auto; padding: 0 16px; max-width: 960px; background: #f6f8fb; color: #182333; font: 16px/1.5 system-ui, sans-serif; }
+    h1 { font-size: 1.8rem; }
+    .controls { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: end; }
+    label { display: grid; gap: 4px; font-weight: 600; }
+    input, button, select { font: inherit; max-width: 100%; }
+    button, select { padding: 4px 8px; }
+    canvas { display: block; width: 100%; height: auto; border-radius: 8px; }
+    canvas[hidden] { display: none; }
+    #bev { touch-action: none; cursor: crosshair; }
+    #bev.is-dragging { cursor: grabbing; }
+    #bev-controls { margin: 12px 0; align-items: center; }
+    #bev-controls label { display: flex; align-items: center; }
+    #bev-controls input { width: 6em; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #e8eef6; padding: 12px; border-radius: 8px; }
+    #label-viewer { margin: 0 0 16px; padding: 10px 14px; background: #fff; border: 1px solid #ccd7e4; border-radius: 8px; }
+    #label-viewer details { margin: 6px 0 6px 12px; padding-left: 10px; border-left: 1px solid #ccd7e4; }
+    #label-viewer summary { cursor: pointer; padding: 3px 0; }
+    #label-viewer-title { font-weight: 700; }
+    #label-viewer pre { margin: 4px 0 8px; white-space: pre; overflow: auto; max-height: 18rem; }
+    .dataset-nav { margin: 12px 0 24px; gap: 8px; }
+    .dataset-nav button[aria-pressed="true"] { background: #253f64; border-color: #253f64; color: white; }
+    #explore-views button[aria-pressed="true"] { background: #253f64; border-color: #253f64; color: white; }
+    .data-note { background: #e8eef6; border-radius: 8px; padding: 10px 14px; }
+    .table-scroll { overflow-x: auto; }
+    .comparison { width: 100%; border-collapse: collapse; background: white; }
+    .comparison th, .comparison td { padding: 9px 12px; border: 1px solid #d5dfea; text-align: left; vertical-align: top; }
+    .comparison thead, .comparison tbody th { background: #e8eef6; }
+    #explore-controls { margin: 12px 0; }
+    #feature-layers { margin: 12px 0; gap: 8px 18px; }
+    #feature-layers label { display: flex; gap: 6px; font-weight: 500; }
+    #explore-plot { background: #182333; touch-action: none; cursor: crosshair; }
+    #explore-photo-stack { position: relative; width: min(100%, 760px); }
+    #explore-photo { width: 100%; height: auto; display: block; border-radius: 8px; }
+    #explore-photo[hidden] { display: none; }
+    #explore-photo-labels { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    #explore-fields pre { max-height: 24rem; overflow: auto; }
+    #explore-legend { margin: 6px 0 12px; }
+    #feature-info, #explore-source { overflow-wrap: anywhere; }
+    #v1-merge { margin-top: 32px; padding-top: 16px; border-top: 1px solid #ccd7e4; }
+    #v1-merge .controls { margin: 12px 0; }
+    #merge-segment { max-width: min(82vw, 500px); }
+    #merge-canvas { background: #182333; touch-action: none; cursor: crosshair; }
+    #merge-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 10px 0; }
+    #merge-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    #merge-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+  </style>
+</head>
+<body>
+  <h1>Khảo sát dataset HD Map</h1>
+  <nav class="controls dataset-nav" aria-label="Chọn bộ dữ liệu">
+    <button type="button" data-dataset="v1" aria-pressed="true">OpenLane V1</button>
+    <button type="button" data-dataset="v2" aria-pressed="false">OpenLane-V2</button>
+    <button type="button" data-dataset="nuscenes" aria-pressed="false">nuScenes</button>
+    <button type="button" data-dataset="kit" aria-pressed="false">KITScenes</button>
+    <button type="button" data-dataset="compare" aria-pressed="false">So sánh 4 bộ</button>
+  </nav>
+  <main>
+  <section id="explorer-v1">
+  <h2>OpenLane V1 · Nhãn 2D và BEV</h2>
+  <div class="controls">
+    <label>JSON nhãn <input id="label-file" type="file" accept=".json,application/json"></label>
+    <label>Ảnh tương ứng <input id="image-file" type="file" accept="image/*" disabled></label>
+    <button id="demo" type="button">Mở ví dụ giả lập</button>
+    <button id="v1-local-sample" type="button" hidden>Mở frame mẫu thật</button>
+  </div>
+  <p id="status" role="status"></p>
+  <details id="label-viewer">
+    <summary id="label-viewer-title">Xem JSON nhãn</summary>
+    <p>Mở từng mục để xem giá trị. Các mảng điểm ghi chỉ số bắt đầu của mỗi hàng, từ 0.</p>
+    <div id="label-fields"></div>
+  </details>
+  <canvas id="plot" width="800" height="450" aria-label="Hình vẽ các điểm uv và đường nối">Trình duyệt cần hỗ trợ canvas để hiển thị các điểm uv.</canvas>
+  <p><label>Đường để kiểm tra <select id="line"></select></label></p>
+  <pre id="details"></pre>
+  <section aria-labelledby="bev-heading">
+    <h2 id="bev-heading">BEV trong hệ xe</h2>
+    <p id="bev-status" role="status"></p>
+    <div id="bev-panel" hidden>
+      <p id="bev-help">Cuộn để zoom tại con trỏ, kéo để di chuyển, bấm vào một chấm để kiểm tra điểm.</p>
+      <div class="controls" id="bev-controls">
+        <button id="zoom-in" type="button" aria-label="Phóng to">+</button>
+        <button id="zoom-out" type="button" aria-label="Thu nhỏ">−</button>
+        <button id="zoom-reset" type="button">Về toàn cảnh</button>
+        <label for="point-index">Chỉ số điểm xyz <input id="point-index" type="number" min="0" step="1"></label>
+        <button id="focus-point" type="button">Zoom vào điểm</button>
+      </div>
+      <canvas id="bev" width="800" height="560" tabindex="0" aria-describedby="bev-help" aria-label="Trục tọa độ hệ xe. Dùng phím mũi tên để di chuyển."></canvas>
+    </div>
+    <div id="transform-check" hidden>
+      <h3>Kiểm tra phép nhân extrinsic</h3>
+      <ol>
+        <li>Lấy điểm đang chọn trong <code>xyz</code> và thêm <code>1</code> vào cuối vector cột. Giá trị này cho phép cộng độ dịch chuyển ở cột cuối của ma trận.</li>
+        <li>Với mỗi hàng của <code>extrinsic</code>, nhân từng hệ số với phần tử tương ứng của vector rồi cộng bốn tích.</li>
+        <li>Đọc ba kết quả đầu theo thứ tự <code>x, y, z</code> trong hệ xe. BEV dùng <code>x</code> để đặt điểm về phía trước và <code>y</code> để đặt điểm sang trái. Vòng trắng đánh dấu điểm vừa tính.</li>
+      </ol>
+      <pre id="transform-math"></pre>
+    </div>
+  </section>
+  <section id="v1-merge" aria-labelledby="merge-heading">
+    <h2 id="merge-heading">OpenLane V1 · Ghép nhiều frame</h2>
+    <p>Chồng các điểm vạch 3D của cùng một segment lên hệ xe ở frame đầu. Ba frame cho thấy cách ghép. Chế độ toàn segment bổ sung các quan sát sau đó dọc theo đường xe chạy.</p>
+    <p id="merge-catalog" class="data-note"></p>
+    <div class="controls">
+      <label>Nhóm cảnh <select id="merge-category"></select></label>
+      <label>Segment <select id="merge-segment"></select></label>
+      <label>Dữ liệu <select id="merge-mode"><option value="examples">3 frame đầu</option><option value="first">Chỉ frame đầu</option><option value="all">Toàn bộ frame của segment</option></select></label>
+      <label>Góc nhìn <select id="merge-dimension"><option value="bev">BEV · nhìn từ trên xuống</option><option value="3d">3D · xoay được</option></select></label>
+      <label id="merge-track-label" hidden>Đường vạch <select id="merge-track"></select></label>
+    </div>
+    <p id="merge-status" role="status"></p>
+    <div id="merge-plot-panel" hidden>
+      <div class="controls">
+        <button id="merge-in" type="button" aria-label="Phóng to bản ghép">+</button>
+        <button id="merge-out" type="button" aria-label="Thu nhỏ bản ghép">−</button>
+        <button id="merge-reset" type="button">Về toàn cảnh</button>
+        <label>Quỹ đạo xe <input id="merge-route" type="checkbox" checked></label>
+      </div>
+      <div class="controls" id="merge-3d-controls" hidden>
+        <button id="merge-angle" type="button">Góc xiên</button>
+        <button id="merge-side" type="button">Nhìn ngang theo X–Z</button>
+        <label>Lưới tọa độ 3D <input id="merge-grid-3d" type="checkbox" checked></label>
+      </div>
+      <div id="merge-legend"></div>
+      <p id="merge-help">Cuộn để zoom, kéo để di chuyển, bấm vào một chấm để đọc tọa độ.</p>
+      <canvas id="merge-canvas" width="900" height="600" tabindex="0" aria-describedby="merge-help" aria-label="Vạch làn trong hệ xe của frame đầu"></canvas>
+      <p id="merge-point" role="status"></p>
+      <details>
+        <summary>Kiểm tra phép biến đổi một điểm</summary>
+        <p><code>điểm_camera → extrinsic → điểm_xe_i → pose_i → điểm_global → inverse(pose_0) → điểm_xe_0</code></p>
+        <pre id="merge-example"></pre>
+      </details>
+    </div>
+  </section>
+  </section>
+  <section id="explorer-dataset" hidden>
+    <h2 id="explore-title"></h2>
+    <p id="explore-intro"></p>
+    <div class="controls" id="explore-controls">
+      <label id="data-sample-label">Mẫu cục bộ<select id="data-sample"></select></label>
+      <button id="reload-data-sample" type="button">Nạp lại mẫu</button>
+      <label><span id="data-upload-label"></span><input id="data-upload" type="file" multiple></label>
+    </div>
+    <p id="explore-status" role="status"></p>
+    <details><summary>Nguồn dữ liệu và cấu trúc file</summary><p id="explore-source"></p></details>
+    <div class="controls dataset-nav" id="explore-views" aria-label="Chế độ xem">
+      <button id="show-images" type="button" aria-pressed="true">Ảnh theo frame</button>
+      <button id="show-map" type="button" aria-pressed="false">BEV / Bản đồ tham chiếu</button>
+    </div>
+    <section id="explore-map-view" hidden>
+    <div class="controls" id="plot-controls">
+      <button id="explore-reset" type="button">Về toàn cảnh</button>
+      <button id="explore-plus" type="button" aria-label="Phóng to">+</button>
+      <button id="explore-minus" type="button" aria-label="Thu nhỏ">−</button>
+    </div>
+    <p id="explore-legend"></p>
+    <div id="feature-layers" class="controls" aria-label="Lớp bản đồ"></div>
+    <canvas id="explore-plot" width="900" height="580" aria-label="Hình học bản đồ nhìn từ trên xuống"></canvas>
+    <p class="data-note" id="feature-info" role="status"></p>
+    </section>
+    <section id="sensor-view" hidden>
+      <h3>Ảnh từng camera</h3>
+      <p id="image-view-note"></p>
+      <div class="controls">
+        <label id="image-frame-label">Frame ảnh <select id="image-frame"></select></label>
+        <label>Camera <select id="explore-sensor"></select></label>
+        <label>Ảnh JPG/PNG từ máy <input id="explore-image" type="file" accept="image/*"></label>
+        <label id="image-labels-toggle" hidden>Hộp đối tượng 2D <input id="show-image-labels" type="checkbox" checked></label>
+        <label id="image-lines-toggle" hidden>Chiếu đường làn 3D <input id="show-image-lines" type="checkbox" checked></label>
+      </div>
+      <p id="sensor-status" role="status"></p>
+      <p id="lane-projection-note" class="data-note" hidden></p>
+      <div id="explore-photo-stack">
+        <img id="explore-photo" alt="Ảnh mẫu của camera đang chọn" hidden>
+        <canvas id="explore-photo-labels" hidden aria-label="Hộp nhãn 2D và đường làn 3D chiếu lên ảnh"></canvas>
+      </div>
+    </section>
+    <h3>Đọc dữ liệu gốc</h3>
+    <div id="explore-fields"></div>
+  </section>
+  <section id="explorer-compare" hidden>
+    <h2>So sánh bốn bộ dữ liệu</h2>
+    <div id="comparison-content"></div>
+  </section>
+  </main>
+  <script src="dataset-samples.js"></script>
+  <script>
+    const labelFile = document.querySelector('#label-file');
+    const imageFile = document.querySelector('#image-file');
+    const status = document.querySelector('#status');
+    const labelViewer = document.querySelector('#label-viewer');
+    const labelViewerTitle = document.querySelector('#label-viewer-title');
+    const labelFields = document.querySelector('#label-fields');
+    const plot = document.querySelector('#plot');
+    const lineSelect = document.querySelector('#line');
+    const details = document.querySelector('#details');
+    const ctx = plot.getContext('2d');
+    const bev = document.querySelector('#bev');
+    const bevCtx = bev.getContext('2d');
+    const bevStatus = document.querySelector('#bev-status');
+    const bevPanel = document.querySelector('#bev-panel');
+    const pointInput = document.querySelector('#point-index');
+    const focusPoint = document.querySelector('#focus-point');
+    const bounds = { left: 74, right: bev.width - 28, top: 36, bottom: bev.height - 49 };
+    const center = [(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2];
+    const transformCheck = document.querySelector('#transform-check');
+    const transformMath = document.querySelector('#transform-math');
+    const colors = ['#ffd05a', '#62dfff', '#fc83b0', '#a4e986'];
+    const demo = {
+      extrinsic: [[1, 0, 0, 1.5], [0, 1, 0, 0], [0, 0, 1, 1.5], [0, 0, 0, 1]],
+      lane_lines: [
+        { category: 1, track_id: 10, uv: [[240, 290, 345], [390, 300, 220]], xyz: [[8, 14, 25], [2.1, 2.1, 2.0], [-1.5, -1.5, -1.5]] },
+        { category: 2, track_id: 11, uv: [[570, 515, 455], [390, 300, 220]], xyz: [[8, 14, 25], [-2.0, -2.0, -1.9], [-1.5, -1.5, -1.5]] }
+      ]
+    };
+    let frame = demo;
+    let photo = null;
+    let labelRevision = 0;
+    let photoRevision = 0;
+    let cameraLines = [];
+    let vehicleLines = [];
+    let overview = null;
+    let view = null;
+    let pointIndex = 0;
+    let gesture = null;
+
+    function isNumericMatrix(matrix, rows, columns) {
+      return Array.isArray(matrix) && matrix.length === rows && matrix.every(row =>
+        Array.isArray(row) && row.length === columns && row.every(Number.isFinite)
+      );
+    }
+
+    function transformPoint(matrix, point) {
+      return matrix.map(row => row.reduce((sum, coefficient, i) => sum + coefficient * point[i], 0));
+    }
+
+    function expandable(parent, title, text) {
+      const section = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = title;
+      section.append(summary);
+      if (text !== undefined) {
+        const output = document.createElement('pre');
+        output.textContent = text;
+        section.append(output);
+      }
+      parent.append(section);
+      return section;
+    }
+
+    function formatIndexedValues(values) {
+      const lines = [];
+      const valuesPerRow = 4;
+      const indexWidth = String(Math.max(0, values.length - 1)).length;
+      for (let i = 0; i < values.length; i += valuesPerRow) {
+        const group = values.slice(i, i + valuesPerRow).map(value => JSON.stringify(value));
+        lines.push(`${String(i).padStart(indexWidth)} | ${group.join(', ')}`);
+      }
+      return lines.join('\n') || '[]';
+    }
+
+    function renderLabelFields() {
+      labelFields.replaceChildren();
+      labelViewerTitle.textContent = frame === demo ? 'Xem JSON nhãn · ví dụ giả lập' : 'Xem JSON nhãn';
+      const fields = ['file_path', 'intrinsic', 'extrinsic', 'pose', 'lane_lines'];
+      const keys = [...fields.filter(key => Object.hasOwn(frame, key)),
+        ...Object.keys(frame).filter(key => !fields.includes(key))];
+
+      for (const key of keys) {
+        const value = frame[key];
+        if (key !== 'lane_lines') {
+          const size = key === 'intrinsic' ? 3 : 4;
+          const isCalibration = ['intrinsic', 'extrinsic', 'pose'].includes(key) &&
+            isNumericMatrix(value, size, size);
+          const text = isCalibration
+            ? `[\n${value.map(row => `  [${row.join(', ')}]`).join(',\n')}\n]`
+            : JSON.stringify(value, null, 2);
+          expandable(labelFields, isCalibration ? `${key} · ${size} × ${size}` : key, text);
+          continue;
+        }
+
+        const lanes = expandable(labelFields, `lane_lines · ${value.length} đường được gán nhãn`);
+        value.forEach((line, index) => {
+          const title = `lane_lines[${index}] · track_id ${line.track_id ?? 'thiếu'} · category ${line.category ?? 'thiếu'}`;
+          const section = expandable(lanes, title);
+          for (const [field, data] of Object.entries(line)) {
+            const axes = { uv: ['u', 'v'], xyz: ['x', 'y', 'z'] }[field];
+            if (Array.isArray(axes) && Array.isArray(data?.[0]) && isNumericMatrix(data, axes.length, data[0].length)) {
+              const coordinates = expandable(section, `${field} · ${axes.length} × ${data[0].length} · ${field === 'uv' ? 'pixel' : 'm, hệ camera'}`);
+              axes.forEach((axis, i) => expandable(coordinates, `${field}[${i}] · trục ${axis}`, formatIndexedValues(data[i])));
+            } else if (field === 'visibility' && Array.isArray(data)) {
+              expandable(section, `visibility · ${data.length} giá trị`, formatIndexedValues(data));
+            } else {
+              expandable(section, field, JSON.stringify(data, null, 2));
+            }
+          }
+        });
+      }
+    }
+
+    function fitBev() {
+      let minForward = 0;
+      let maxForward = 0;
+      let maxLateral = 0;
+      for (const points of vehicleLines) {
+        for (const [x, y] of points) {
+          minForward = Math.min(minForward, x);
+          maxForward = Math.max(maxForward, x);
+          maxLateral = Math.max(maxLateral, Math.abs(y));
+        }
+      }
+
+      const { left, right, top, bottom } = bounds;
+      const scale = Math.min(
+        (bottom - top) / Math.max(10, maxForward - minForward + 6),
+        (right - left) / Math.max(10, 2 * maxLateral + 6)
+      );
+      return { scale, originX: center[0], originY: center[1] + (minForward + maxForward) * scale / 2 };
+    }
+
+    function toPixel([x, y]) {
+      return [view.originX - y * view.scale, view.originY - x * view.scale];
+    }
+
+    function inPlot(x, y) {
+      return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom;
+    }
+
+    function drawBev(selectedIndex) {
+      const ctx = bevCtx;
+      const { width, height } = bev;
+      const { left, right, top, bottom } = bounds;
+      const { scale, originX, originY } = view;
+      const desiredStep = 55 / scale;
+      const power = 10 ** Math.floor(Math.log10(desiredStep));
+      const gridStep = [1, 2, 5, 10].find(step => step * power >= desiredStep) * power;
+      const decimals = Math.max(0, -Math.floor(Math.log10(gridStep)));
+      ctx.fillStyle = '#182333';
+      ctx.fillRect(0, 0, width, height);
+      ctx.font = '15px system-ui';
+
+      function gridLine(x1, y1, x2, y2, axis) {
+        ctx.strokeStyle = axis ? '#8696aa' : '#36465b';
+        ctx.lineWidth = axis ? 1.5 : 1;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#e8eef6';
+      ctx.textAlign = 'right';
+      const firstX = Math.ceil((originY - bottom) / scale / gridStep);
+      const lastX = Math.floor((originY - top) / scale / gridStep);
+      for (let tick = firstX; tick <= lastX; tick++) {
+        const x = tick * gridStep;
+        const [, y] = toPixel([x, 0]);
+        gridLine(left, y, right, y, tick === 0);
+        ctx.fillText(x.toFixed(decimals), left - 9, y + 5);
+      }
+      ctx.textAlign = 'center';
+      const firstY = Math.ceil((originX - right) / scale / gridStep);
+      const lastY = Math.floor((originX - left) / scale / gridStep);
+      for (let tick = firstY; tick <= lastY; tick++) {
+        const y = tick * gridStep;
+        const [x] = toPixel([0, y]);
+        gridLine(x, top, x, bottom, tick === 0);
+        ctx.fillText(y.toFixed(decimals), x, bottom + 18);
+      }
+      ctx.textAlign = 'left';
+      ctx.fillText('x · phía trước ↑ (m)', left, 23);
+      ctx.textAlign = 'center';
+      ctx.fillText('y · phía trái ← (m)', center[0], height - 10);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left, top, right - left, bottom - top);
+      ctx.clip();
+      vehicleLines.forEach((points, i) => {
+        ctx.fillStyle = colors[i % colors.length];
+        for (const point of points) {
+          ctx.beginPath();
+          ctx.arc(...toPixel(point), i === selectedIndex ? 2.5 : 1.8, 0, 2 * Math.PI);
+          ctx.fill();
+        }
+      });
+      const ego = toPixel([0, 0]);
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(ego[0] - 3, ego[1] - 3, 6, 6);
+      ctx.textAlign = 'left';
+      ctx.fillText('Gốc xe', ego[0] + 9, ego[1] - 7);
+
+      const selected = vehicleLines[selectedIndex]?.[pointIndex];
+      if (selected) {
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(...toPixel(selected), 8, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function loadBev() {
+      view = overview = null;
+      cameraLines = [];
+      vehicleLines = [];
+      pointIndex = 0;
+      gesture = null;
+      bev.classList.remove('is-dragging');
+      const matrix = frame.extrinsic;
+      bevPanel.hidden = true;
+      if (!isNumericMatrix(matrix, 4, 4)) {
+        bevStatus.textContent = 'Chọn JSON có extrinsic 4×4 và điểm xyz để xem BEV.';
+        return;
+      }
+
+      cameraLines = frame.lane_lines.map(({ xyz }) => {
+        if (!Array.isArray(xyz?.[0]) || !isNumericMatrix(xyz, 3, xyz[0].length)) return [];
+        const [x, y, z] = xyz;
+        return x.map((value, i) => [value, y[i], z[i], 1]);
+      });
+      vehicleLines = cameraLines.map(points => points.map(point => transformPoint(matrix, point)));
+      if (!vehicleLines.some(points => points.length)) {
+        bevStatus.textContent = 'Frame này không có điểm xyz hợp lệ để vẽ.';
+        return;
+      }
+
+      overview = fitBev();
+      view = { ...overview };
+      bevPanel.hidden = false;
+      bevStatus.textContent = 'Mỗi chấm là một điểm xyz đã đổi sang hệ xe. Hai trục dùng cùng tỷ lệ mét. Hình hiển thị cả các điểm có visibility = 0.';
+    }
+
+    function renderBev(index) {
+      transformCheck.hidden = true;
+      if (!view) return;
+      drawBev(index);
+      const lastPointIndex = (cameraLines[index]?.length ?? 0) - 1;
+      pointInput.disabled = focusPoint.disabled = lastPointIndex < 0;
+      pointInput.max = String(lastPointIndex);
+      pointInput.value = lastPointIndex < 0 ? '' : String(pointIndex);
+      const input = cameraLines[index]?.[pointIndex];
+      if (!input) return;
+
+      const output = vehicleLines[index][pointIndex];
+      const fmt = value => Number(value.toPrecision(8)).toString();
+      const axes = ['x xe', 'y xe', 'z xe', 'w'];
+      const rows = frame.extrinsic.map((row, i) => {
+        const products = row.map((value, j) => `(${fmt(value)} × ${fmt(input[j])})`);
+        return `${axes[i]} = ${products.join(' + ')} ≈ ${output[i].toFixed(6)}`;
+      });
+      const line = frame.lane_lines[index];
+      const visibility = line.visibility?.[pointIndex];
+      transformMath.textContent = [
+        `lane_lines[${index}] · track_id ${line.track_id ?? 'thiếu'} · điểm xyz[${pointIndex}] · visibility ${visibility ?? 'thiếu'}`,
+        `Điểm camera [x, y, z, 1]ᵀ = [${input.map(fmt).join(', ')}]ᵀ`,
+        '',
+        ...rows,
+        '',
+        `Điểm trên BEV (x tiến, y trái) = (${output[0].toFixed(3)}, ${output[1].toFixed(3)}) m`
+      ].join('\n');
+      transformCheck.hidden = false;
+    }
+
+    function render() {
+      const lines = frame.lane_lines;
+      const index = Number(lineSelect.value);
+      const selected = lines[index];
+      plot.hidden = frame !== demo && photo === null;
+      if (!plot.hidden) {
+        plot.width = photo ? photo.naturalWidth : 800;
+        plot.height = photo ? photo.naturalHeight : 450;
+        ctx.fillStyle = '#182333';
+        ctx.fillRect(0, 0, plot.width, plot.height);
+        if (photo) ctx.drawImage(photo, 0, 0);
+        const scale = Math.max(1, plot.width / 800);
+        lines.forEach(({ uv: [u, v] }, i) => {
+          if (u.length === 0) return;
+          ctx.strokeStyle = ctx.fillStyle = colors[i % colors.length];
+          ctx.lineWidth = (i === index ? 4 : 2) * scale;
+          ctx.beginPath();
+          ctx.moveTo(u[0], v[0]);
+          for (let j = 1; j < u.length; j++) ctx.lineTo(u[j], v[j]);
+          ctx.stroke();
+          if (i === index) {
+            u.forEach((x, j) => {
+              ctx.beginPath();
+              ctx.arc(x, v[j], 4 * scale, 0, 2 * Math.PI);
+              ctx.fill();
+            });
+          }
+        });
+      }
+      const summary = [`Số đường được gán nhãn: ${lines.length}`];
+      if (typeof frame.file_path === 'string') summary.push(`file_path: ${frame.file_path}`);
+      if (selected) {
+        const [u, v] = selected.uv;
+        const xyz = Array.isArray(selected.xyz) ? selected.xyz.map(axis => axis?.[0]) : [];
+        summary.push(
+          `category: ${selected.category ?? 'thiếu'} | track_id: ${selected.track_id ?? 'thiếu'}`,
+          `Số điểm uv: ${u.length}`,
+          `uv đầu tiên (pixel): ${u.length ? `(${u[0]}, ${v[0]})` : 'không có'}`,
+          `xyz đầu tiên (hệ camera): ${xyz?.length === 3 && xyz.every(Number.isFinite) ? `(${xyz.join(', ')})` : 'không có'}`
+        );
+      }
+      details.textContent = summary.join('\n');
+      renderBev(index);
+    }
+
+    function loadFrame(nextFrame) {
+      frame = nextFrame;
+      labelViewer.open = false;
+      renderLabelFields();
+      photo = null;
+      photoRevision++;
+      imageFile.value = '';
+      imageFile.disabled = frame === demo;
+      lineSelect.replaceChildren(...frame.lane_lines.map((_, i) => new Option(`lane_lines[${i}]`, i)));
+      lineSelect.disabled = frame.lane_lines.length === 0;
+      status.textContent = frame === demo
+        ? 'Ví dụ giả lập gồm hai đường. Điểm ảnh được đo từ góc trên trái của khung.'
+        : 'Đã đọc JSON. Có thể xem BEV bên dưới hoặc chọn ảnh theo file_path để xem nhãn 2D.';
+      loadBev();
+      render();
+    }
+
+    function pointerPixel(event) {
+      const rect = bev.getBoundingClientRect();
+      return [
+        (event.clientX - rect.left) * bev.width / rect.width,
+        (event.clientY - rect.top) * bev.height / rect.height
+      ];
+    }
+
+    function setZoom(target, [x, y]) {
+      const scale = Math.min(overview.scale * 256, Math.max(overview.scale / 2, target));
+      const ratio = scale / view.scale;
+      view.originX = x + (view.originX - x) * ratio;
+      view.originY = y + (view.originY - y) * ratio;
+      view.scale = scale;
+      drawBev(Number(lineSelect.value));
+    }
+
+    function pickPoint(x, y) {
+      if (!inPlot(x, y)) return;
+      let closest = null;
+      let distance = 10;
+      vehicleLines.forEach((points, line) => {
+        points.forEach((point, index) => {
+          const [px, py] = toPixel(point);
+          if (!inPlot(px, py)) return;
+          const candidate = Math.hypot(x - px, y - py);
+          if (candidate < distance) {
+            distance = candidate;
+            closest = { line, index };
+          }
+        });
+      });
+      if (!closest) return;
+      lineSelect.value = String(closest.line);
+      pointIndex = closest.index;
+      render();
+    }
+
+    bev.addEventListener('wheel', event => {
+      const pixel = pointerPixel(event);
+      if (!view || !inPlot(...pixel) || event.deltaY === 0) return;
+      event.preventDefault();
+      const factor = event.deltaY < 0 ? 1.25 : 0.8;
+      setZoom(view.scale * factor, pixel);
+    }, { passive: false });
+
+    bev.addEventListener('pointerdown', event => {
+      const [x, y] = pointerPixel(event);
+      if (!view || gesture || event.button !== 0 || !inPlot(x, y)) return;
+      gesture = { id: event.pointerId, x, y, originX: view.originX, originY: view.originY, dragged: false };
+      bev.setPointerCapture(event.pointerId);
+    });
+
+    bev.addEventListener('pointermove', event => {
+      if (gesture?.id !== event.pointerId) return;
+      const [x, y] = pointerPixel(event);
+      const dx = x - gesture.x;
+      const dy = y - gesture.y;
+      if (!gesture.dragged && Math.hypot(dx, dy) < 4) return;
+      gesture.dragged = true;
+      bev.classList.add('is-dragging');
+      view.originX = gesture.originX + dx;
+      view.originY = gesture.originY + dy;
+      drawBev(Number(lineSelect.value));
+    });
+
+    bev.addEventListener('pointerup', event => {
+      if (gesture?.id !== event.pointerId) return;
+      const shouldPick = !gesture.dragged;
+      gesture = null;
+      bev.classList.remove('is-dragging');
+      if (shouldPick) pickPoint(...pointerPixel(event));
+    });
+
+    bev.addEventListener('lostpointercapture', event => {
+      if (gesture?.id !== event.pointerId) return;
+      gesture = null;
+      bev.classList.remove('is-dragging');
+    });
+
+    bev.addEventListener('keydown', event => {
+      const offsets = { ArrowLeft: [35, 0], ArrowRight: [-35, 0], ArrowUp: [0, 35], ArrowDown: [0, -35] };
+      const offset = offsets[event.key];
+      if (!view || !Array.isArray(offset)) return;
+      event.preventDefault();
+      view.originX += offset[0];
+      view.originY += offset[1];
+      drawBev(Number(lineSelect.value));
+    });
+
+    document.querySelector('#zoom-in').addEventListener('click', () => setZoom(view.scale * 1.5, center));
+    document.querySelector('#zoom-out').addEventListener('click', () => setZoom(view.scale / 1.5, center));
+    document.querySelector('#zoom-reset').addEventListener('click', () => {
+      view = { ...overview };
+      drawBev(Number(lineSelect.value));
+    });
+    pointInput.addEventListener('change', () => {
+      const index = Number(lineSelect.value);
+      const value = pointInput.valueAsNumber;
+      if (Number.isInteger(value) && vehicleLines[index]?.[value]) pointIndex = value;
+      renderBev(index);
+    });
+    focusPoint.addEventListener('click', () => {
+      const index = Number(lineSelect.value);
+      const [x, y] = vehicleLines[index][pointIndex];
+      view.scale = Math.max(view.scale, overview.scale * 32);
+      view.originX = center[0] + y * view.scale;
+      view.originY = center[1] + x * view.scale;
+      drawBev(index);
+    });
+
+    labelFile.addEventListener('change', async () => {
+      if (!labelFile.files.length) return;
+      const revision = ++labelRevision;
+      try {
+        const candidate = JSON.parse(await labelFile.files[0].text());
+        if (revision !== labelRevision) return;
+        if (!Array.isArray(candidate?.lane_lines) || !candidate.lane_lines.every(line => {
+          const [u, v] = Array.isArray(line?.uv) ? line.uv : [];
+          return Array.isArray(u) && Array.isArray(v) && u.length === v.length &&
+            u.every(Number.isFinite) && v.every(Number.isFinite);
+        })) throw new Error('Cần JSON nhãn V1 có lane_lines và uv dạng [2, N].');
+        loadFrame(candidate);
+      } catch (error) {
+        if (revision !== labelRevision) return;
+        labelFile.value = '';
+        status.textContent = `Lỗi đọc JSON: ${error.message} Khung hiển thị vẫn dùng dữ liệu trước đó.`;
+      }
+    });
+
+    imageFile.addEventListener('change', async () => {
+      const file = imageFile.files[0];
+      if (!file) return;
+      const revision = ++photoRevision;
+      const url = URL.createObjectURL(file);
+      try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        if (revision !== photoRevision) return;
+        photo = image;
+        const expectedName = typeof frame.file_path === 'string'
+          ? frame.file_path.split(/[\\/]/).at(-1) : null;
+        status.textContent = expectedName && file.name !== expectedName
+          ? `Tên ảnh khác file_path. Hãy kiểm tra ảnh cần chọn: ${expectedName}`
+          : 'Các đường màu được vẽ từ uv. Các chấm là điểm của đường đang chọn.';
+        render();
+      } catch {
+        if (revision === photoRevision) status.textContent = 'Không mở được ảnh. Hãy chọn một ảnh JPG hoặc PNG.';
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    });
+
+    document.querySelector('#demo').addEventListener('click', () => {
+      labelRevision++;
+      labelFile.value = '';
+      loadFrame(demo);
+    });
+    lineSelect.addEventListener('change', () => {
+      pointIndex = 0;
+      render();
+    });
+    loadFrame(demo);
+  </script>
+  <script src="dataset-explorer.js"></script>
+  <script src="OpenLane-V1/_merged/index.js"></script>
+  <script src="openlane-v1-merge.js"></script>
+</body>
+</html>
